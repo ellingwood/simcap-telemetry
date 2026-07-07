@@ -81,6 +81,25 @@ comes back — the status page shows the backlog.
 
 ## Develop without a simulator
 
+### Docker Compose (one command)
+
+```sh
+docker compose up --build       # full pipeline: lm -> relay -> fake gspro, relay -> server
+```
+
+- Dashboard: <http://localhost:8710> · relay status page: <http://localhost:9211>
+- The `lm` service hits a burst of synthetic shots every ~30s forever; tune
+  with `LM_SHOTS`, `LM_INTERVAL`, `LM_PAUSE` (env or `.env`).
+- Seed 6 historical rounds for the sessions/clubs/trends pages:
+  `docker compose run --rm seed`
+- Simulate a server outage: `docker compose stop server` → watch the spool
+  grow on the status page → `docker compose start server` → it drains.
+- All services share one image (see `Dockerfile`); the dev API key defaults
+  to `local-dev-key` (`SIMCAP_API_KEY` overrides). `docker compose down -v`
+  wipes the data volumes for a fresh start.
+
+### Bare binaries
+
 ```sh
 # full local pipeline
 ./bin/simcap-server -listen 127.0.0.1:8710 -data-dir ./tmp-data &   # prints API key

@@ -1,0 +1,106 @@
+# Full no-sim pipeline for local development:
+#
+#   lm (synthetic shots) --TCP--> relay --TCP--> gspro (fake GSPro Connect)
+#                                   |
+#                                   +--HTTP--> server -> SQLite -> dashboard
+#
+#   docker compose up --build
+#     dashboard:     http://localhost:8710
+#     relay status:  http://localhost:9211
+#
+# Seed historical rounds for the trends/clubs pages:
+#   docker compose run --rm seed
+#
+# One static dev API key is shared via SIMCAP_API_KEY (override in .env
+# if you care). The lm service loops forever, hitting a few shots per
+# "hole" with realistic pacing — stop/start it to simulate the player
+# walking away (sessions close after the idle gap).
+
+services:
+  server:
+    build: .
+    image: simcap-telemetry:dev
+    command: ["simcap-server", "-listen", ":8710", "-data-dir", "/data"]
+    environment:
+      SIMCAP_API_KEY: ${SIMCAP_API_KEY:-local-dev-key}
+    ports:
+      - "8710:8710"
+    volumes:
+      - server-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8710/healthz"]
+      interval: 5s
+      timeout: 2s
+      retries: 12
+
+  # Fake GSPro Connect endpoint: acks shots, emits 201 player-info events.
+  gspro:
+    image: simcap-telemetry:dev
+    build: .
+    command: ["simcap-replay", "-as-gspro", "-listen", "0.0.0.0:921"]
+
+  relay:
+    image: simcap-telemetry:dev
+    build: .
+    command:
+      [
+        "simcap-relay",
+        "-listen", ":9210",
+        "-gspro", "gspro:921",
+        "-server", "http://server:8710",
+        "-status", "0.0.0.0:9211",
+        "-spool", "/spool",
+      ]
+    environment:
+      SIMCAP_API_KEY: ${SIMCAP_API_KEY:-local-dev-key}
+    ports:
+      - "9211:9211" # status page
+      - "9210:9210" # so host-side tools can also act as a launch monitor
+    volumes:
+      - relay-spool:/spool
+    depends_on:
+      - gspro
+
+  # Endless synthetic launch monitor: a burst of shots, a pause, repeat.
+  # Tune via LM_SHOTS / LM_INTERVAL / LM_PAUSE in .env.
+  lm:
+    image: simcap-telemetry:dev
+    build: .
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        sleep 2
+        while true; do
+          simcap-replay -as-lm -to relay:9210 -shots "$${LM_SHOTS:-4}" -interval "$${LM_INTERVAL:-8s}" || true
+          echo "lm: pausing $${LM_PAUSE:-30s} before next burst"
+          sleep "$${LM_PAUSE:-30}"
+        done
+    environment:
+      LM_SHOTS: ${LM_SHOTS:-4}
+      LM_INTERVAL: ${LM_INTERVAL:-8s}
+      LM_PAUSE: ${LM_PAUSE:-30}
+    depends_on:
+      - relay
+
+  # On-demand seeder: 6 historical rounds so sessions/clubs/trends have
+  # data immediately. Run with: docker compose run --rm seed
+  seed:
+    image: simcap-telemetry:dev
+    build: .
+    profiles: ["seed"]
+    command:
+      [
+        "simcap-replay",
+        "-as-relay",
+        "-to", "http://server:8710",
+        "-api-key", "${SIMCAP_API_KEY:-local-dev-key}",
+        "-holes", "18",
+        "-rounds", "6",
+      ]
+    depends_on:
+      server:
+        condition: service_healthy
+
+volumes:
+  server-data:
+  relay-spool:

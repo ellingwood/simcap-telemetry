@@ -1,0 +1,9 @@
+bin/
+spool/
+logs/
+*.db
+*.db-wal
+*.db-shm
+.git/
+testdata/captures/
+README.md
