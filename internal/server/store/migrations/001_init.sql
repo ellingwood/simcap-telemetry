@@ -111,5 +111,5 @@ CREATE TABLE round_shot_assignments (
   stroke_no   INTEGER,
   is_mulligan INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (round_id, event_id),
-  FOREIGN KEY (round_id, hole_number) REFERENCES round_holes(round_id, hole_number)
+  FOREIGN KEY (round_id, hole_number) REFERENCES round_holes(round_id, hole_number) ON DELETE CASCADE
 );

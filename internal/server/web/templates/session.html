@@ -2,6 +2,9 @@
 <div class="pagehead">
   <h1>Session {{ftime .Session.StartedAt}}{{if .Session.Open}} <span class="badge live">live</span>{{end}}</h1>
   <p class="sub">{{fdur .Session.Duration}} · {{.Session.ShotCount}} shots</p>
+  <form method="post" action="/sessions/{{.Session.ID}}/rounds" class="inline-form">
+    <button type="submit" class="primary" title="Pre-split this session into holes and open the round builder">Build round from this session</button>
+  </form>
 </div>
 
 <section class="card">

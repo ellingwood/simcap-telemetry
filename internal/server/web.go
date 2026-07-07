@@ -28,8 +28,9 @@ var tmplFuncs = template.FuncMap{
 		}
 		return fmt.Sprintf("%dh %02dm", int(d.Hours()), int(d.Minutes())%60)
 	},
-	"f0": func(v float64) string { return fmt.Sprintf("%.0f", v) },
-	"f1": func(v float64) string { return fmt.Sprintf("%.1f", v) },
+	"f0":  func(v float64) string { return fmt.Sprintf("%.0f", v) },
+	"f1":  func(v float64) string { return fmt.Sprintf("%.1f", v) },
+	"sub": func(a, b int) int { return a - b },
 	"dictShotRow": func(sh store.Shot, types, clubs []string) any {
 		return struct {
 			Shot      store.Shot
@@ -80,6 +81,7 @@ func (s *Server) webRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /clubs", s.handleClubs)
 	mux.HandleFunc("GET /trends", s.handleTrends)
 	mux.HandleFunc("GET /api/v1/trend", s.handleTrendData)
+	s.roundRoutes(mux)
 }
 
 func mustSub(fsys embed.FS, dir string) fs.FS {

@@ -1,0 +1,130 @@
+{{define "content"}}
+{{$r := .Round}}
+{{$draft := eq $r.Status "draft"}}
+<div class="pagehead">
+  <h1>Round {{ftime $r.PlayedAt}} <span class="badge status-{{$r.Status}}">{{$r.Status}}</span></h1>
+  <p class="sub">
+    {{.ScoredHoles}}/{{len .Holes}} holes scored{{if .GrossSoFar}} · {{.GrossSoFar}} so far{{end}}{{if $r.GrossScore}} · gross {{$r.GrossScore}}{{end}}
+    · <a href="/sessions/{{$r.SessionID}}">view session</a>
+  </p>
+</div>
+
+{{if $draft}}
+<section class="card">
+  <h2>Round details</h2>
+  <p class="sub">These map onto simhandicap-v2 when the round is exported: use the course slug from the app and the tee's rating/slope.</p>
+  <form method="post" action="/rounds/{{$r.ID}}/meta" class="meta-form">
+    <div class="grid">
+      <label>Course name <input type="text" name="course_name" value="{{$r.CourseName}}" placeholder="Pebble Beach"></label>
+      <label>Course slug <input type="text" name="course_id" value="{{$r.CourseID}}" placeholder="pebble"></label>
+      <label>Tee <input type="text" name="tee_name" value="{{$r.TeeName}}" placeholder="White"></label>
+      <label>Rating <input type="text" inputmode="decimal" name="course_rating" value="{{if $r.CourseRating}}{{f1 $r.CourseRating}}{{end}}" placeholder="72.8"></label>
+      <label>Slope <input type="text" inputmode="numeric" name="slope" value="{{if $r.Slope}}{{f0 $r.Slope}}{{end}}" placeholder="128"></label>
+      <label>Putting
+        <select name="putting_mode">
+          <option value="">—</option>
+          {{range $.PuttingModes}}<option value="{{.}}"{{if eq . $r.PuttingMode}} selected{{end}}>{{.}}</option>{{end}}
+        </select>
+      </label>
+      <label>Pin day
+        <select name="pin_placement">
+          <option value="">—</option>
+          {{range $.PinPlacements}}<option value="{{.}}"{{if eq . $r.PinPlacement}} selected{{end}}>{{.}}</option>{{end}}
+        </select>
+      </label>
+      <label>Wind
+        <select name="wind">
+          <option value="">—</option>
+          {{range $.Winds}}<option value="{{.}}"{{if eq . $r.Wind}} selected{{end}}>{{.}}</option>{{end}}
+        </select>
+      </label>
+      <label>Mulligans
+        <select name="mulligans">
+          <option value="">—</option>
+          {{range $.MulliganOpts}}<option value="{{.}}"{{if eq . $r.Mulligans}} selected{{end}}>{{.}}</option>{{end}}
+        </select>
+      </label>
+    </div>
+    <button type="submit">Save details</button>
+  </form>
+</section>
+{{end}}
+
+{{range .Holes}}
+<section class="card hole">
+  <div class="holehead">
+    <h2>Hole {{.Number}}</h2>
+    <form method="post" action="/rounds/{{$r.ID}}/holes/{{.Number}}" class="holeform">
+      <label>Par
+        <select name="par" {{if not $draft}}disabled{{end}}>
+          <option value="">—</option>
+          {{$par := .Par}}
+          <option value="3"{{if eq $par 3}} selected{{end}}>3</option>
+          <option value="4"{{if eq $par 4}} selected{{end}}>4</option>
+          <option value="5"{{if eq $par 5}} selected{{end}}>5</option>
+        </select>
+      </label>
+      <label>Score <input type="text" inputmode="numeric" name="score" size="2" value="{{if .Score}}{{.Score}}{{end}}" placeholder="{{.StrokesFromShots}}+" {{if not $draft}}disabled{{end}}></label>
+      <label>Putts <input type="text" inputmode="numeric" name="putts" size="2" value="{{if .Putts}}{{.Putts}}{{end}}" {{if not $draft}}disabled{{end}}></label>
+      {{if $draft}}<button type="submit">Save</button>{{end}}
+    </form>
+    {{if and $draft (gt .Number 1)}}
+    <form method="post" action="/rounds/{{$r.ID}}/merge" class="inline-form">
+      <input type="hidden" name="hole" value="{{.Number}}">
+      <button type="submit" class="ghost" title="Merge this hole's shots into the previous hole">⇡ merge into hole {{sub .Number 1}}</button>
+    </form>
+    {{end}}
+  </div>
+  <p class="sub">{{.StrokesFromShots}} launch-monitor shots{{if .Putts}} + {{.Putts}} putts{{end}} — putts never reach the launch monitor, so enter the hole score yourself.</p>
+  <table class="shots">
+    <thead><tr><th></th><th>Stroke</th><th>Time</th><th>Club</th><th class="num">Ball mph</th><th class="num">Carry yds</th><th class="num">HLA°</th><th>Mulligan</th></tr></thead>
+    <tbody>
+    {{range $i, $shot := .Shots}}
+      <tr{{if $shot.IsMulligan}} class="excluded"{{end}}>
+        <td>
+          {{if and $draft (gt $i 0)}}
+          <form method="post" action="/rounds/{{$r.ID}}/split" class="inline-form">
+            <input type="hidden" name="event_id" value="{{$shot.EventID}}">
+            <button type="submit" class="ghost" title="Start a new hole at this shot">✂ new hole here</button>
+          </form>
+          {{end}}
+        </td>
+        <td class="dim">{{$shot.StrokeNo}}</td>
+        <td class="dim">{{fclock $shot.HitAt}}</td>
+        <td><span class="clubchip" data-club="{{$shot.Club}}"></span>{{$shot.Club}}</td>
+        {{if $shot.HasBall}}
+        <td class="num">{{f1 $shot.BallSpeed}}</td>
+        <td class="num strong">{{f1 $shot.Carry}}</td>
+        <td class="num">{{f1 $shot.HLA}}</td>
+        {{else}}
+        <td class="num dim" colspan="3">no ball data</td>
+        {{end}}
+        <td>
+          {{if $draft}}
+          <form method="post" action="/rounds/{{$r.ID}}/mulligan" class="inline-form">
+            <input type="hidden" name="event_id" value="{{$shot.EventID}}">
+            <input type="hidden" name="mulligan" value="{{if $shot.IsMulligan}}0{{else}}1{{end}}">
+            <button type="submit" class="ghost">{{if $shot.IsMulligan}}undo mulligan{{else}}mulligan{{end}}</button>
+          </form>
+          {{else if $shot.IsMulligan}}<span class="dim">mulligan</span>{{end}}
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+</section>
+{{end}}
+
+{{if $draft}}
+<section class="card actions">
+  <form method="post" action="/rounds/{{$r.ID}}/confirm" class="inline-form">
+    <button type="submit" class="primary">Confirm round{{if .GrossSoFar}} — gross {{.GrossSoFar}}{{end}}</button>
+  </form>
+  <form method="post" action="/rounds/{{$r.ID}}/delete" class="inline-form"
+        onsubmit="return confirm('Delete this draft round? Shots stay; only the round is removed.')">
+    <button type="submit" class="danger">Delete draft</button>
+  </form>
+  <p class="sub">Confirming requires a score on every hole and locks the round for export.</p>
+</section>
+{{end}}
+{{end}}

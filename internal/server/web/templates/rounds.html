@@ -1,0 +1,26 @@
+{{define "content"}}
+<div class="pagehead">
+  <h1>Rounds</h1>
+  <p class="sub">Rounds are built from a session's shots: heuristics pre-split the holes, you confirm boundaries and scores. Start one from a session's page.</p>
+</div>
+<table class="shots">
+  <thead>
+    <tr><th>Played</th><th>Course</th><th>Tee</th><th class="num">Holes</th><th class="num">Gross</th><th>Status</th><th></th></tr>
+  </thead>
+  <tbody>
+  {{range .Rounds}}
+    <tr>
+      <td><a href="/rounds/{{.ID}}/build">{{ftime .PlayedAt}}</a></td>
+      <td>{{if .CourseName}}{{.CourseName}}{{else}}<span class="dim">—</span>{{end}}</td>
+      <td>{{if .TeeName}}{{.TeeName}}{{else}}<span class="dim">—</span>{{end}}</td>
+      <td class="num">{{.HolesPlayed}}</td>
+      <td class="num strong">{{if .GrossScore}}{{.GrossScore}}{{else}}—{{end}}</td>
+      <td><span class="badge status-{{.Status}}">{{.Status}}</span></td>
+      <td><a class="dim" href="/rounds/{{.ID}}/build">open →</a></td>
+    </tr>
+  {{else}}
+    <tr><td colspan="7" class="dim">No rounds yet. Open a <a href="/sessions">session</a> and click “Build round”.</td></tr>
+  {{end}}
+  </tbody>
+</table>
+{{end}}
