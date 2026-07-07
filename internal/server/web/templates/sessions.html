@@ -1,0 +1,24 @@
+{{define "content"}}
+<div class="pagehead">
+  <h1>Sessions</h1>
+  <p class="sub">A session is a continuous period of play; a new one starts after 45 idle minutes.</p>
+</div>
+<table class="shots">
+  <thead>
+    <tr><th>Started</th><th>Duration</th><th class="num">Shots</th><th>Clubs</th><th></th></tr>
+  </thead>
+  <tbody>
+  {{range .Sessions}}
+    <tr>
+      <td><a href="/sessions/{{.ID}}">{{ftime .StartedAt}}</a>{{if .Open}} <span class="badge live">live</span>{{end}}</td>
+      <td>{{fdur .Duration}}</td>
+      <td class="num">{{.ShotCount}}</td>
+      <td class="dim">{{.Clubs}}</td>
+      <td><a class="dim" href="/sessions/{{.ID}}">view →</a></td>
+    </tr>
+  {{else}}
+    <tr><td colspan="5" class="dim">No sessions yet. Hit some shots (or seed data with simcap-replay).</td></tr>
+  {{end}}
+  </tbody>
+</table>
+{{end}}

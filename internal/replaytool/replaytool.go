@@ -148,8 +148,9 @@ func replayWireFile(conn net.Conn, file string, interval time.Duration) error {
 }
 
 // RunRelay ships envelopes to the server's ingest API: either an existing
-// spool JSONL file or a synthetic round (the dashboard seeder).
-func RunRelay(serverURL, apiKey, file string, holes int) error {
+// spool JSONL file or synthetic rounds (the dashboard seeder). rounds > 1
+// spreads sessions over past weeks so trends have history.
+func RunRelay(serverURL, apiKey, file string, holes, rounds int) error {
 	var envs []event.Envelope
 	if file != "" {
 		f, err := os.Open(file)
@@ -169,7 +170,13 @@ func RunRelay(serverURL, apiKey, file string, holes int) error {
 			return err
 		}
 	} else {
-		envs = SyntheticRound(time.Now(), holes)
+		if rounds < 1 {
+			rounds = 1
+		}
+		for i := rounds - 1; i >= 0; i-- {
+			end := time.Now().Add(-time.Duration(i) * 80 * time.Hour)
+			envs = append(envs, SyntheticRound(end, holes)...)
+		}
 	}
 	fmt.Printf("shipping %d events to %s\n", len(envs), serverURL)
 

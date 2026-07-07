@@ -1,0 +1,29 @@
+{{define "content"}}
+<div class="pagehead">
+  <h1>Club distances</h1>
+  <p class="sub">Included shots with ball data. The bar spans the 25th–75th percentile carry; the tick is the median.</p>
+</div>
+<table class="shots">
+  <thead>
+    <tr><th>Club</th><th class="num">Shots</th><th class="num">Avg</th><th class="num">P25</th><th class="num">Median</th><th class="num">P75</th><th class="range-col">Carry range (yds)</th><th class="num">Ball mph</th><th class="num">Spin rpm</th></tr>
+  </thead>
+  <tbody>
+  {{$max := .MaxCarry}}
+  {{range .Stats}}
+    <tr>
+      <td><span class="clubchip" data-club="{{.Club}}"></span><span class="strong">{{.Club}}</span></td>
+      <td class="num">{{.Count}}</td>
+      <td class="num">{{f1 .CarryAvg}}</td>
+      <td class="num dim">{{f1 .CarryP25}}</td>
+      <td class="num strong">{{f1 .CarryP50}}</td>
+      <td class="num dim">{{f1 .CarryP75}}</td>
+      <td class="range-col"><div class="range" data-p25="{{.CarryP25}}" data-p50="{{.CarryP50}}" data-p75="{{.CarryP75}}" data-max="{{f1 $max}}" data-club="{{.Club}}"></div></td>
+      <td class="num">{{f1 .BallSpeed}}</td>
+      <td class="num">{{f0 .TotalSpin}}</td>
+    </tr>
+  {{else}}
+    <tr><td colspan="9" class="dim">No shots recorded yet.</td></tr>
+  {{end}}
+  </tbody>
+</table>
+{{end}}

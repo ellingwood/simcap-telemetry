@@ -1,0 +1,71 @@
+{{define "content"}}
+<div class="pagehead">
+  <h1>Session {{ftime .Session.StartedAt}}{{if .Session.Open}} <span class="badge live">live</span>{{end}}</h1>
+  <p class="sub">{{fdur .Session.Duration}} · {{.Session.ShotCount}} shots</p>
+</div>
+
+<section class="card">
+  <h2>Dispersion</h2>
+  <p class="sub">Carry vs offline (from horizontal launch angle). Hover a shot for detail; excluded shots are hidden.</p>
+  <div id="dispersion" class="chart"></div>
+  <script type="application/json" id="dispersion-data">{{.PointsJSON}}</script>
+</section>
+
+<section class="card">
+  <h2>Shots</h2>
+  <p class="sub">Fix the club, tag the shot type, or exclude warm-ups and mishits from stats. Changes save immediately.</p>
+  <table class="shots">
+    <thead>
+      <tr><th>Time</th><th>#</th><th>Club</th><th class="num">Ball mph</th><th class="num">Carry yds</th><th class="num">Spin rpm</th><th class="num">HLA°</th><th class="num">VLA°</th><th>Type</th><th>Excluded</th></tr>
+    </thead>
+    <tbody>
+    {{$types := .ShotTypes}}{{$clubs := .Clubs}}
+    {{range .Shots}}
+      {{template "shot-row" (dictShotRow . $types $clubs)}}
+    {{else}}
+      <tr><td colspan="10" class="dim">No shots in this session.</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+</section>
+{{end}}
+
+{{define "shot-row"}}
+<tr id="shot-{{.Shot.EventID}}"{{if .Shot.Excluded}} class="excluded"{{end}}>
+  <td class="dim">{{fclock .Shot.HitAt}}</td>
+  <td class="dim">{{.Shot.ShotNumber}}</td>
+  <td>
+    <span class="clubchip" data-club="{{.Shot.Club}}"></span>
+    <select name="club_norm"
+            hx-post="/shots/{{.Shot.EventID}}" hx-include="closest tr"
+            hx-target="#shot-{{.Shot.EventID}}" hx-swap="outerHTML">
+      <option value="">—</option>
+      {{$cur := .Shot.Club}}
+      {{range .Clubs}}<option value="{{.}}"{{if eq . $cur}} selected{{end}}>{{.}}</option>{{end}}
+    </select>
+  </td>
+  {{if .Shot.HasBall}}
+  <td class="num">{{f1 .Shot.BallSpeed}}</td>
+  <td class="num strong">{{f1 .Shot.Carry}}</td>
+  <td class="num">{{f0 .Shot.TotalSpin}}</td>
+  <td class="num">{{f1 .Shot.HLA}}</td>
+  <td class="num">{{f1 .Shot.VLA}}</td>
+  {{else}}
+  <td class="num dim" colspan="5">no ball data</td>
+  {{end}}
+  <td>
+    <select name="shot_type"
+            hx-post="/shots/{{.Shot.EventID}}" hx-include="closest tr"
+            hx-target="#shot-{{.Shot.EventID}}" hx-swap="outerHTML">
+      <option value="">—</option>
+      {{$st := .Shot.ShotType}}
+      {{range .ShotTypes}}<option value="{{.}}"{{if eq . $st}} selected{{end}}>{{.}}</option>{{end}}
+    </select>
+  </td>
+  <td>
+    <input type="checkbox" name="excluded" value="1"{{if .Shot.Excluded}} checked{{end}}
+           hx-post="/shots/{{.Shot.EventID}}" hx-include="closest tr"
+           hx-target="#shot-{{.Shot.EventID}}" hx-swap="outerHTML">
+  </td>
+</tr>
+{{end}}

@@ -35,6 +35,7 @@ func main() {
 		interval = flag.Duration("interval", 0, "as-lm: delay between messages (default 2s synthetic, 0 for file)")
 		apiKey   = flag.String("api-key", os.Getenv("SIMCAP_API_KEY"), "as-relay: server API key")
 		holes    = flag.Int("holes", 18, "as-relay: holes in the synthetic round when no -file")
+		rounds   = flag.Int("rounds", 1, "as-relay: number of synthetic rounds, spread over past weeks")
 	)
 	flag.Parse()
 
@@ -53,7 +54,7 @@ func main() {
 		if url == "" {
 			url = "http://localhost:8710"
 		}
-		err = replaytool.RunRelay(url, *apiKey, *file, *holes)
+		err = replaytool.RunRelay(url, *apiKey, *file, *holes, *rounds)
 	default:
 		fmt.Fprintln(os.Stderr, "one of -as-gspro, -as-lm, or -as-relay is required")
 		flag.Usage()

@@ -1,0 +1,19 @@
+{{define "content"}}
+<div class="pagehead">
+  <h1>Trends</h1>
+  <p class="sub">Median carry per session for one club. Hover for the session's shot count.</p>
+</div>
+<div class="filters">
+  <label for="trend-club">Club</label>
+  <select id="trend-club">
+    {{$sel := .Selected}}
+    {{range .Clubs}}<option value="{{.}}"{{if eq . $sel}} selected{{end}}>{{.}}</option>{{end}}
+  </select>
+</div>
+<section class="card">
+  <h2 id="trend-title">{{.Selected}} — median carry by session</h2>
+  <div id="trend" class="chart"></div>
+  <div id="trend-readout" class="sub readout">&nbsp;</div>
+</section>
+{{if not .Clubs}}<p class="dim">No shots recorded yet.</p>{{end}}
+{{end}}

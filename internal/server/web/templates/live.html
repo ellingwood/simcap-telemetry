@@ -1,0 +1,44 @@
+{{define "content"}}
+<div hx-get="/partials/live" hx-trigger="every 2s" hx-swap="innerHTML">
+  {{template "live-feed" .}}
+</div>
+{{end}}
+
+{{define "live-feed"}}
+{{if .Session}}
+  <div class="pagehead">
+    <h1>Live session</h1>
+    <p class="sub">started {{ftime .Session.StartedAt}} · {{fdur .Session.Duration}} · {{.Session.ShotCount}} shots</p>
+  </div>
+{{else}}
+  <div class="pagehead">
+    <h1>No active session</h1>
+    <p class="sub">Shots appear here within a couple of seconds of being hit. Recent shots below.</p>
+  </div>
+{{end}}
+<table class="shots">
+  <thead>
+    <tr><th>Time</th><th>#</th><th>Club</th><th class="num">Ball mph</th><th class="num">Carry yds</th><th class="num">Spin rpm</th><th class="num">HLA°</th><th class="num">VLA°</th></tr>
+  </thead>
+  <tbody>
+  {{range .Shots}}
+    <tr{{if .Excluded}} class="excluded"{{end}}>
+      <td class="dim">{{fclock .HitAt}}</td>
+      <td class="dim">{{.ShotNumber}}</td>
+      <td><span class="clubchip" data-club="{{.Club}}"></span>{{if .Club}}{{.Club}}{{else}}—{{end}}</td>
+      {{if .HasBall}}
+      <td class="num">{{f1 .BallSpeed}}</td>
+      <td class="num strong">{{f1 .Carry}}</td>
+      <td class="num">{{f0 .TotalSpin}}</td>
+      <td class="num">{{f1 .HLA}}</td>
+      <td class="num">{{f1 .VLA}}</td>
+      {{else}}
+      <td class="num dim" colspan="5">no ball data</td>
+      {{end}}
+    </tr>
+  {{else}}
+    <tr><td colspan="8" class="dim">No shots yet.</td></tr>
+  {{end}}
+  </tbody>
+</table>
+{{end}}
