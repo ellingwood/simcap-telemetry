@@ -8,20 +8,24 @@ Two Go binaries, one repo:
 
 | Binary | Runs on | Job |
 |---|---|---|
-| `simcap-relay` | the Windows sim PC | transparent TCP proxy between the launch-monitor connector and GSPro Connect; captures shot telemetry and ships it over the LAN |
+| `simcap-relay` | the Windows sim PC | captures shot telemetry via two sources — a transparent TCP proxy on the GSPro Open Connect port (Uneekor) and a GSPro-log tail (Bushnell Launch Pro) — and ships it over the LAN |
 | `simcap-server` | the macOS box | receives telemetry over HTTP, persists to SQLite, serves the dashboard + round builder |
 
 Plus `simcap-replay`, a dev harness that fakes any piece of the pipeline so
 everything can be developed and tested without the simulator.
 
 ```
-[LM connector] --TCP--> [simcap-relay :9210] --TCP--> [GSPro Connect 127.0.0.1:921]
-                              |  transparent byte pump; parsing is out-of-band
-                              v
-                     [disk spool (JSONL)]
-                              |  HTTP batches, Bearer key, at-least-once
-                              v
-                  [simcap-server :8710] -> SQLite -> dashboard
+source 1 — Open Connect proxy (Uneekor):
+  [LM connector] --TCP--> [simcap-relay :9210] --TCP--> [GSPro Connect 127.0.0.1:921]
+                                |  transparent byte pump; parsing is out-of-band
+source 2 — log tail (Bushnell Launch Pro / native connections):
+  [GSPro Connect log file] --tail--> [simcap-relay]
+                                |
+                                v  cross-source dedupe
+                       [disk spool (JSONL)]
+                                |  HTTP batches, Bearer key, at-least-once
+                                v
+                    [simcap-server :8710] -> SQLite -> dashboard
 ```
 
 ## Design principles
@@ -41,6 +45,60 @@ everything can be developed and tested without the simulator.
   for-field superset of simhandicap-v2's `rounds` row (course slug, tee,
   rating/slope, putting/pin/wind/mulligan enums), so the future exporter is
   a serializer, not a migration.
+
+## Launch monitors
+
+The two LMs in play reach GSPro in fundamentally different ways, so the
+relay captures them differently. Every captured event records which source
+saw it (`source: proxy | gspro_log` on the envelope and in the DB).
+
+### Uneekor QED / Eye XO — Open Connect proxy
+
+The Uneekor connector is a separate app that dials GSPro's Open Connect
+API (TCP 921). Point it at the relay instead (`127.0.0.1:9210`) and the
+relay forwards every byte untouched while capturing shots out-of-band.
+This is the richest path: full ball + club data, heartbeats, and Code-201
+player context, all verbatim off the wire.
+
+### Bushnell Launch Pro — GSPro log tail
+
+The Launch Pro (a rebadged Foresight GC3) has **no repointable connector**:
+GSPro's own *GSPro Connect* app auto-discovers the device over USB/WiFi and
+talks Foresight's proprietary protocol directly. Nothing ever crosses the
+Open Connect port, so the proxy can't see these shots. (Community Open
+Connect bridges for the BLP, e.g. Game Changer, were shut off in Oct 2023;
+the native path is the only supported one.)
+
+Instead, the relay **tails the GSPro Connect log file**, which records shot
+data for every connected LM. Set `gspro_log` in the relay config (or
+`-gspro-log`, or `SIMCAP_GSPRO_LOG`) to the log path. This is purely
+passive — reading a log file cannot affect gameplay by construction.
+
+What to know about this path:
+
+- **Requirements on the Bushnell side:** GSPro connectivity needs a paid
+  Gold subscription on the device (trials don't count) plus the GSPro
+  license. Connect via USB for reliability, or same-WiFi-network.
+- **Data differences:** the BLP always sends ball data; club data (path,
+  face) requires club markers + the club-data unlock. Columns are nullable,
+  the dashboard degrades gracefully.
+- **Safe to leave on year-round:** when both sources are configured, the
+  relay fingerprints each shot's ball data and drops the second sighting
+  (an Open Connect shot also appears in the GSPro Connect log). The status
+  page counts `dupes dropped` so you can see it working.
+- **Log discovery (one-time, on the sim PC):** GSPro's main log is
+  `%USERPROFILE%\AppData\LocalLow\GSPro\GSPro\output_log.txt` (wiped every
+  restart — the tailer handles truncation). GSPro Connect's own log lives
+  under `AppData` too but its exact location isn't documented; find it by
+  sorting `AppData` folders by modified time while hitting shots. Tail
+  whichever file shows per-shot ball data.
+- **Format caveat (honest):** the extractor scans log text for embedded
+  JSON containing ball data (single-line or pretty-printed, any prose
+  around it), which is the most format-tolerant guess possible — but the
+  exact log shape for native Foresight connections is unverified until
+  Bushnell sim day. First session: hit shots, check the status page's
+  "GSPro log tail" row, and if nothing captures, copy the log into
+  `testdata/captures/` so the extractor can be adapted to the real format.
 
 ## Build
 
@@ -69,11 +127,15 @@ listen_addr = ":9210"            # point the LM connector here
 gspro_addr  = "127.0.0.1:921"    # real GSPro Connect
 server_url  = "http://<mac-ip>:8710"
 api_key     = "<key printed by the server>"
+# Bushnell Launch Pro / native connections (see "Launch monitors"):
+gspro_log   = 'C:\Users\<you>\AppData\LocalLow\GSPro\GSPro\output_log.txt'
 ```
 
 Then point the launch-monitor software (Uneekor connector) at
 `127.0.0.1:9210` instead of GSPro. If the connector can't change ports, run
 the relay on 921 and move GSPro's API port in GSPro's settings instead.
+For the Bushnell there's nothing to repoint — connect it in GSPro as usual
+and the `gspro_log` tail does the capturing.
 
 Relay status page (glanceable from the bay): `http://127.0.0.1:9211`.
 If the server is down, shots spool to disk and drain automatically when it
@@ -92,6 +154,9 @@ docker compose up --build       # full pipeline: lm -> relay -> fake gspro, rela
   with `LM_SHOTS`, `LM_INTERVAL`, `LM_PAUSE` (env or `.env`).
 - Seed 6 historical rounds for the sessions/clubs/trends pages:
   `docker compose run --rm seed`
+- Exercise the Bushnell/log-tail path (a generator plays GSPro appending
+  shot lines to the log the relay tails):
+  `docker compose --profile bushnell up bushnell`
 - Simulate a server outage: `docker compose stop server` → watch the spool
   grow on the status page → `docker compose start server` → it drains.
 - All services share one image (see `Dockerfile`); the dev API key defaults
@@ -110,12 +175,18 @@ docker compose up --build       # full pipeline: lm -> relay -> fake gspro, rela
 
 # or skip the relay and seed the dashboard directly
 ./bin/simcap-replay -as-relay -to http://127.0.0.1:8710 -api-key $KEY -rounds 6
+
+# Bushnell/log-tail path: start the relay with -gspro-log ./tmp-gspro.log,
+# then play GSPro writing shot lines into it
+./bin/simcap-replay -as-gclog -file ./tmp-gspro.log -shots 5
 ```
 
 `-as-relay -file <spool-segment.jsonl>` replays a real captured session;
 `-as-lm -file <capture>` replays raw wire JSON through the relay.
 
 ## Sim-day smoke checklist
+
+**Uneekor (proxy path):**
 
 1. Baseline: LM → GSPro direct, hit 3 shots (confirm normal before inserting us).
 2. Repoint the connector at the relay; status page shows LM + GSPro green.
@@ -126,13 +197,23 @@ docker compose up --build       # full pipeline: lm -> relay -> fake gspro, rela
 7. Copy the session's spool `segment-*.jsonl` into `testdata/captures/` before leaving.
 8. Play a few real holes; run the round builder the next day and note heuristic accuracy.
 
+**Bushnell Launch Pro (log-tail path):**
+
+1. Connect the BLP in GSPro Connect as usual (USB preferred) and hit 3 shots — confirm gameplay first, the relay isn't in this path at all.
+2. Find the log: while hitting shots, watch `%USERPROFILE%\AppData\LocalLow\GSPro\GSPro\output_log.txt` and any GSPro Connect log under `AppData` (sort by modified time). Pick the file that grows with per-shot ball data.
+3. Set `gspro_log` to that path, restart the relay; status page shows "GSPro log tail: tailing".
+4. Hit 5 shots → they appear in the dashboard; numbers match GSPro's display. If nothing captures, the log format needs adapting: copy the log into `testdata/captures/` (this is the expected first-day outcome to plan for).
+5. Note what the log records for club changes (does the BLP produce 201-style player info?) — round-builder heuristics depend on it.
+6. Restart GSPro mid-session → the tailer notices the truncated log and keeps capturing.
+7. If the Uneekor also gets used that day: hit shots on it while `gspro_log` is on and confirm the status page's `dupes dropped` climbs instead of the dashboard double-counting.
+
 ## Repo layout
 
 ```
 cmd/{relay,server,replay}/     thin mains
 internal/gspro/                Open Connect v1 types + resyncing stream decoder (+ test fakes)
 internal/event/                versioned envelope shipped relay -> server
-internal/relay/                proxy, tap, spool, shipper, status page
+internal/relay/                proxy, tap, gclog (GSPro log tail), dedupe, spool, shipper, status page
 internal/server/               HTTP ingest, store (SQLite + migrations), dashboard, round builder
 internal/replaytool/           the simcap-replay harness + synthetic data
 testdata/captures/             real captured sessions (added after sim day)
@@ -145,6 +226,11 @@ Dependencies: `modernc.org/sqlite` (pure Go, no CGO), `oklog/ulid`,
 
 - Dashboard and curation endpoints are unauthenticated — LAN-only by
   assumption; don't port-forward the server.
+- The GSPro log-tail extractor (Bushnell path) is verified against
+  synthetic logs only; the real GSPro Connect log shape for native
+  Foresight connections is confirmed on Bushnell sim day (see checklist).
+- Log-tail shots carry ball data as logged; whether the BLP's club data
+  and player context make it into the log is unknown until then.
 - No log rotation on the relay's optional log file.
 - Round export to simhandicap-v2 is designed for but not yet built
   (needs the differential math from `src/lib/handicap.ts` and a Supabase

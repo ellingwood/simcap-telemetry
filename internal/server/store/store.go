@@ -73,10 +73,10 @@ func (s *Store) IngestBatch(ctx context.Context, batch event.Batch) (accepted, d
 
 	for _, e := range events {
 		res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO events
-			(event_id, kind, envelope_v, client_ts, received_at, seq, device_id, conn_id, data, raw)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			(event_id, kind, envelope_v, client_ts, received_at, seq, source, device_id, conn_id, data, raw)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			e.ID, string(e.Kind), e.V, fmtTime(e.ClientTS), fmtTime(now),
-			e.Seq, nullStr(e.DeviceID), nullStr(e.ConnID),
+			e.Seq, nullStr(e.Source), nullStr(e.DeviceID), nullStr(e.ConnID),
 			nullRaw(e.Data), nullRaw(e.Raw))
 		if err != nil {
 			return 0, 0, fmt.Errorf("insert event %s: %w", e.ID, err)
@@ -138,13 +138,13 @@ func (s *Store) projectShot(ctx context.Context, tx *sql.Tx, e event.Envelope) e
 
 	var b *event.ShotData = &d
 	_, err = tx.ExecContext(ctx, `INSERT INTO shots
-		(event_id, session_id, hit_at, shot_number, device_id, units,
+		(event_id, session_id, hit_at, shot_number, source, device_id, units,
 		 ball_speed, spin_axis, total_spin, back_spin, side_spin, hla, vla, carry_distance,
 		 club_speed, angle_of_attack, face_to_target, lie, loft, path,
 		 speed_at_impact, vertical_face_impact, horizontal_face_impact, closure_rate,
 		 gspro_club, handed, club_norm)
-		VALUES (?,?,?,?,?,?, ?,?,?,?,?,?,?,?, ?,?,?,?,?,?, ?,?,?,?, ?,?,?)`,
-		e.ID, sessionID, fmtTime(e.ClientTS), d.ShotNumber, nullStr(e.DeviceID), nullStr(d.Units),
+		VALUES (?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?, ?,?,?,?,?,?, ?,?,?,?, ?,?,?)`,
+		e.ID, sessionID, fmtTime(e.ClientTS), d.ShotNumber, nullStr(e.Source), nullStr(e.DeviceID), nullStr(d.Units),
 		ballField(b, 0), ballField(b, 1), ballField(b, 2), ballField(b, 3),
 		ballField(b, 4), ballField(b, 5), ballField(b, 6), ballField(b, 7),
 		clubField(b, 0), clubField(b, 1), clubField(b, 2), clubField(b, 3),

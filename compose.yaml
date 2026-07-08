@@ -50,6 +50,7 @@ services:
         "-server", "http://server:8710",
         "-status", "0.0.0.0:9211",
         "-spool", "/spool",
+        "-gspro-log", "/gclog/gspro_connect.log",
       ]
     environment:
       SIMCAP_API_KEY: ${SIMCAP_API_KEY:-local-dev-key}
@@ -58,6 +59,7 @@ services:
       - "9210:9210" # so host-side tools can also act as a launch monitor
     volumes:
       - relay-spool:/spool
+      - gclog:/gclog
     depends_on:
       - gspro
 
@@ -79,6 +81,28 @@ services:
       LM_SHOTS: ${LM_SHOTS:-4}
       LM_INTERVAL: ${LM_INTERVAL:-8s}
       LM_PAUSE: ${LM_PAUSE:-30}
+    depends_on:
+      - relay
+
+  # Simulates the Bushnell Launch Pro / native-connection path: GSPro
+  # connects to those LMs itself, so the relay captures shots by tailing
+  # the GSPro Connect log instead of proxying. This service plays the part
+  # of GSPro appending shot lines to that log.
+  # Run with: docker compose --profile bushnell up bushnell
+  bushnell:
+    image: simcap-telemetry:dev
+    build: .
+    profiles: ["bushnell"]
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          simcap-replay -as-gclog -file /gclog/gspro_connect.log -shots "$${LM_SHOTS:-4}" -interval "$${LM_INTERVAL:-8s}"
+          echo "bushnell: pausing $${LM_PAUSE:-30}s before next burst"
+          sleep "$${LM_PAUSE:-30}"
+        done
+    volumes:
+      - gclog:/gclog
     depends_on:
       - relay
 
@@ -104,3 +128,4 @@ services:
 volumes:
   server-data:
   relay-spool:
+  gclog:

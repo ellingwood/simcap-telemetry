@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/austinellingwood/simcap-telemetry/internal/event"
+	"github.com/austinellingwood/simcap-telemetry/internal/gspro"
+	"github.com/austinellingwood/simcap-telemetry/internal/relay/gclog"
 	"github.com/austinellingwood/simcap-telemetry/internal/relay/spool"
 )
 
@@ -27,6 +29,10 @@ type Relay struct {
 	log    *slog.Logger
 	spool  *spool.Spool
 	status *Status
+
+	// dedupe is non-nil only when two capture sources run at once (proxy +
+	// GSPro log tail), the one case where the same shot can arrive twice.
+	dedupe *deduper
 
 	seqMu sync.Mutex
 	seq   uint64
@@ -49,8 +55,14 @@ func New(cfg Config, log *slog.Logger) (*Relay, error) {
 		return nil, err
 	}
 	r := &Relay{cfg: cfg, log: log, spool: sp, ready: make(chan struct{})}
+	if cfg.GSProLog != "" {
+		r.dedupe = newDeduper()
+	}
 	r.status = NewStatus(sp.PendingBytes)
-	r.status.update(func(st *statusSnapshot) { st.ShippingEnabled = cfg.ServerURL != "" })
+	r.status.update(func(st *statusSnapshot) {
+		st.ShippingEnabled = cfg.ServerURL != ""
+		st.LogTailPath = cfg.GSProLog
+	})
 	return r, nil
 }
 
@@ -94,6 +106,13 @@ func (r *Relay) Run(ctx context.Context) error {
 		r.log.Warn("no server_url configured: capture-only mode, events stay in the spool")
 	}
 	go r.heartbeatMonitor(ctx)
+
+	if r.cfg.GSProLog != "" {
+		tailer := gclog.NewTailer(r.cfg.GSProLog, r.handleLogJSON, r.log)
+		go tailer.Run(ctx)
+		go r.watchLogTail(ctx, tailer)
+		r.log.Info("gspro log capture enabled", "path", r.cfg.GSProLog)
+	}
 
 	go func() {
 		<-ctx.Done()
@@ -179,22 +198,92 @@ func (r *Relay) nextSeq() uint64 {
 
 // emit spools an event observed outside any device context.
 func (r *Relay) emit(kind event.Kind, connID string, data any, raw json.RawMessage) {
-	r.emitFrom(kind, "", connID, data, raw)
+	r.emitSourced(event.SourceProxy, kind, "", connID, data, raw)
 }
 
-// emitFrom spools an event. Spool failures are logged, never propagated —
+// emitSourced spools an event. Spool failures are logged, never propagated —
 // capture is best-effort by design, gameplay is not.
-func (r *Relay) emitFrom(kind event.Kind, deviceID, connID string, data any, raw json.RawMessage) {
+func (r *Relay) emitSourced(source string, kind event.Kind, deviceID, connID string, data any, raw json.RawMessage) {
 	env, err := event.New(kind, r.nextSeq(), deviceID, connID, data, raw)
 	if err != nil {
 		r.log.Error("marshal event", "kind", kind, "err", err)
 		return
 	}
+	env.Source = source
 	if err := r.spool.Append(env); err != nil {
 		r.log.Error("spool append failed", "kind", kind, "err", err)
 		return
 	}
 	r.status.update(func(st *statusSnapshot) { st.EventsCaptured++ })
+}
+
+// emitShot spools a shot after cross-source dedupe and updates the shared
+// shot counters. Both capture sources funnel through here.
+func (r *Relay) emitShot(source, deviceID, connID string, data event.ShotData, raw json.RawMessage) {
+	if r.dedupe.isDuplicate(shotKey(data.Ball), time.Now()) {
+		r.status.update(func(st *statusSnapshot) { st.DupesDropped++ })
+		return
+	}
+	r.emitSourced(source, event.KindShot, deviceID, connID, data, raw)
+	r.status.update(func(st *statusSnapshot) {
+		st.ShotsCaptured++
+		st.LastShotAt = time.Now()
+		if source == event.SourceGSProLog {
+			st.LogShotsCaptured++
+		}
+	})
+}
+
+// emitPlayerInfo spools a Code-201 player-info event after dedupe.
+func (r *Relay) emitPlayerInfo(source, deviceID, connID string, data event.PlayerInfoData, raw json.RawMessage) {
+	if r.dedupe.isDuplicate(playerInfoKey(data.Handed, data.Club), time.Now()) {
+		r.status.update(func(st *statusSnapshot) { st.DupesDropped++ })
+		return
+	}
+	r.emitSourced(source, event.KindPlayerInfo, deviceID, connID, data, raw)
+	r.status.update(func(st *statusSnapshot) {
+		st.LastPlayerClub = data.Club
+		st.LastPlayerHanded = data.Handed
+	})
+}
+
+// handleLogJSON classifies a JSON object the log tailer found. Shots are
+// recognized leniently — BallData present is enough, whether or not the
+// logged shape carries Open Connect's ShotDataOptions — because native
+// Foresight/Bushnell log entries may not be verbatim Open Connect messages.
+func (r *Relay) handleLogJSON(raw []byte) {
+	if msg, err := gspro.ParseLMMessage(raw); err == nil && msg.BallData != nil && !msg.IsHeartbeat() {
+		dev := msg.DeviceID
+		if dev == "" {
+			dev = "gspro-log"
+		}
+		r.emitShot(event.SourceGSProLog, dev, "", event.ShotData{
+			ShotNumber: msg.ShotNumber,
+			Units:      msg.Units,
+			Ball:       msg.BallData,
+			Club:       msg.ClubData,
+		}, raw)
+		return
+	}
+	if resp, err := gspro.ParseResponse(raw); err == nil && resp.Code == 201 && resp.Player != nil {
+		r.emitPlayerInfo(event.SourceGSProLog, "gspro-log", "",
+			event.PlayerInfoData{Handed: resp.Player.Handed, Club: resp.Player.Club}, raw)
+	}
+}
+
+// watchLogTail mirrors the tailer's file-found state into the status page.
+func (r *Relay) watchLogTail(ctx context.Context, t *gclog.Tailer) {
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			found := t.FileFound()
+			r.status.update(func(st *statusSnapshot) { st.LogTailFileFound = found })
+		}
+	}
 }
 
 func (r *Relay) noteHeartbeat() {

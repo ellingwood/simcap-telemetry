@@ -35,6 +35,10 @@ type statusSnapshot struct {
 	EventsCaptured    int64     `json:"events_captured"`
 	TapDroppedBytes   int64     `json:"tap_dropped_bytes"`
 	DecoderResyncs    int64     `json:"decoder_resyncs"`
+	LogTailPath       string    `json:"log_tail_path,omitempty"`
+	LogTailFileFound  bool      `json:"log_tail_file_found,omitempty"`
+	LogShotsCaptured  int64     `json:"log_shots_captured,omitempty"`
+	DupesDropped      int64     `json:"dupes_dropped,omitempty"`
 	LastUploadAt      time.Time `json:"last_upload_at"`
 	LastUploadError   string    `json:"last_upload_error,omitempty"`
 	EventsUploaded    int64     `json:"events_uploaded"`
@@ -82,7 +86,8 @@ var statusTmpl = template.Must(template.New("status").Parse(`<!doctype html>
 <tr><td>Last shot</td><td>{{if .LastShotAt.IsZero}}<span class="dim">—</span>{{else}}{{.LastShotAt.Format "15:04:05"}}{{end}}</td></tr>
 <tr><td>Last heartbeat</td><td>{{if .LastHeartbeatAt.IsZero}}<span class="dim">—</span>{{else}}{{.LastHeartbeatAt.Format "15:04:05"}}{{end}}</td></tr>
 <tr><td>Current club</td><td>{{if .LastPlayerClub}}{{.LastPlayerClub}} ({{.LastPlayerHanded}}){{else}}<span class="dim">—</span>{{end}}</td></tr>
-<tr><td>Spool pending</td><td class="{{if gt .SpoolPendingBytes 0}}bad{{else}}ok{{end}}">{{.SpoolPendingBytes}} bytes</td></tr>
+{{if .LogTailPath}}<tr><td>GSPro log tail</td><td class="{{if .LogTailFileFound}}ok{{else}}bad{{end}}">{{if .LogTailFileFound}}tailing{{else}}file not found{{end}} {{.LogTailPath}} · {{.LogShotsCaptured}} shots · {{.DupesDropped}} dupes dropped</td></tr>
+{{end}}<tr><td>Spool pending</td><td class="{{if gt .SpoolPendingBytes 0}}bad{{else}}ok{{end}}">{{.SpoolPendingBytes}} bytes</td></tr>
 <tr><td>Uploads</td><td>{{if not .ShippingEnabled}}<span class="dim">disabled (capture only)</span>{{else if .LastUploadError}}<span class="bad">{{.LastUploadError}}</span>{{else if .LastUploadAt.IsZero}}<span class="dim">none yet</span>{{else}}<span class="ok">{{.EventsUploaded}} events, last {{.LastUploadAt.Format "15:04:05"}}</span>{{end}}</td></tr>
 <tr><td class="dim">Tap dropped / resyncs</td><td class="dim">{{.TapDroppedBytes}} B / {{.DecoderResyncs}}</td></tr>
 </table>`))

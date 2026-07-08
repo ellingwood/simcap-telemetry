@@ -26,6 +26,15 @@ const (
 	KindHeartbeatGap Kind = "heartbeat_gap"
 )
 
+// Capture sources. Proxy is the Open Connect relay path (Uneekor and any
+// LM whose connector dials GSPro's API port); GSProLog is the log-tail
+// path for LMs that GSPro connects to natively (Bushnell Launch Pro,
+// Foresight), where no connector traffic ever crosses the relay.
+const (
+	SourceProxy    = "proxy"
+	SourceGSProLog = "gspro_log"
+)
+
 // Envelope wraps one captured event for shipping and storage.
 type Envelope struct {
 	// ID is a client-generated ULID and the end-to-end idempotency key.
@@ -38,6 +47,9 @@ type Envelope struct {
 	// Seq is a monotonic per-relay-process counter for loss/reorder
 	// detection independent of clocks.
 	Seq      uint64 `json:"seq"`
+	// Source is the capture path that observed the event (SourceProxy,
+	// SourceGSProLog). Empty means SourceProxy (pre-source envelopes).
+	Source   string `json:"source,omitempty"`
 	DeviceID string `json:"device_id,omitempty"`
 	// ConnID identifies the launch-monitor connection this event was
 	// observed on (one ULID per accepted LM connection).

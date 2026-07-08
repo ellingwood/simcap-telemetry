@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net"
 	"sync"
-	"time"
 
 	"github.com/austinellingwood/simcap-telemetry/internal/event"
 	"github.com/austinellingwood/simcap-telemetry/internal/gspro"
@@ -108,11 +107,7 @@ func (s *session) parseLM(r io.Reader) {
 			}
 			dev := s.deviceID
 			s.mu.Unlock()
-			s.relay.emitFrom(event.KindShot, dev, s.connID, data, raw)
-			s.relay.status.update(func(st *statusSnapshot) {
-				st.ShotsCaptured++
-				st.LastShotAt = time.Now()
-			})
+			s.relay.emitShot(event.SourceProxy, dev, s.connID, data, raw)
 		}
 	}
 }
@@ -134,12 +129,8 @@ func (s *session) parseGSPro(r io.Reader) {
 		s.lastClub = resp.Player.Club
 		dev := s.deviceID
 		s.mu.Unlock()
-		s.relay.emitFrom(event.KindPlayerInfo, dev, s.connID,
+		s.relay.emitPlayerInfo(event.SourceProxy, dev, s.connID,
 			event.PlayerInfoData{Handed: resp.Player.Handed, Club: resp.Player.Club}, raw)
-		s.relay.status.update(func(st *statusSnapshot) {
-			st.LastPlayerClub = resp.Player.Club
-			st.LastPlayerHanded = resp.Player.Handed
-		})
 	}
 }
 

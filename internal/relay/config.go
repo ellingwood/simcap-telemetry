@@ -25,6 +25,12 @@ type Config struct {
 	StatusAddr string `toml:"status_addr"`
 	// LogFile, if set, duplicates logs to a file (in addition to stdout).
 	LogFile string `toml:"log_file"`
+	// GSProLog, if set, tails this GSPro / GSPro Connect log file and
+	// captures shots embedded in it. This is the capture path for launch
+	// monitors GSPro connects to natively (Bushnell Launch Pro, Foresight
+	// devices), which never touch the Open Connect proxy. Safe to leave on
+	// alongside the proxy: identical shots seen by both are deduplicated.
+	GSProLog string `toml:"gspro_log"`
 }
 
 func DefaultConfig() Config {
@@ -82,6 +88,7 @@ func registerFlags(fs *flag.FlagSet, cfg *Config) {
 	fs.StringVar(&cfg.SpoolDir, "spool", cfg.SpoolDir, "directory for the disk spool")
 	fs.StringVar(&cfg.StatusAddr, "status", cfg.StatusAddr, "local status page address")
 	fs.StringVar(&cfg.LogFile, "log-file", cfg.LogFile, "also write logs to this file")
+	fs.StringVar(&cfg.GSProLog, "gspro-log", cfg.GSProLog, "GSPro/GSPro Connect log file to tail for natively-connected LMs (e.g. Bushnell Launch Pro)")
 }
 
 func applyEnv(cfg *Config) {
@@ -93,6 +100,7 @@ func applyEnv(cfg *Config) {
 		"SIMCAP_SPOOL_DIR":   &cfg.SpoolDir,
 		"SIMCAP_STATUS_ADDR": &cfg.StatusAddr,
 		"SIMCAP_LOG_FILE":    &cfg.LogFile,
+		"SIMCAP_GSPRO_LOG":   &cfg.GSProLog,
 	} {
 		if v, ok := os.LookupEnv(env); ok {
 			*dst = v
