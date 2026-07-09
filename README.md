@@ -107,8 +107,24 @@ What to know about this path:
 ```sh
 make build     # all three binaries for this machine -> bin/
 make release   # simcap-relay.exe (windows/amd64) + simcap-server (darwin/arm64)
+make snapshot  # goreleaser dry run: every platform into dist/, nothing published
 make test
 ```
+
+## Releases
+
+Pushing a `v*` tag publishes a GitHub Release with archives for every
+platform (goreleaser via GitHub Actions; tests gate the build):
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Each release carries one archive per OS/arch containing all three
+binaries — grab the `windows_amd64` zip on the sim PC (run
+`simcap-relay.exe`) and the `darwin_arm64` tarball on the Mac (run
+`simcap-server`), plus a checksums file.
 
 ## Deploy
 

@@ -5,3 +5,4 @@
 /spool/
 /logs/
 .DS_Store
+dist/

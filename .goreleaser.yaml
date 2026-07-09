@@ -1,0 +1,84 @@
+# GoReleaser config: builds all three binaries for every platform and
+# publishes one archive per OS/arch (all binaries inside) to GitHub
+# Releases. Triggered by the release workflow on tag push (v*).
+#
+# Local dry run: make snapshot
+version: 2
+
+project_name: simcap-telemetry
+
+builds:
+  - id: simcap-relay
+    main: ./cmd/relay
+    binary: simcap-relay
+    env:
+      - CGO_ENABLED=0
+    goos: [windows, darwin, linux]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X github.com/austinellingwood/simcap-telemetry/internal/version.Version={{ .Version }}
+
+  - id: simcap-server
+    main: ./cmd/server
+    binary: simcap-server
+    env:
+      - CGO_ENABLED=0
+    goos: [windows, darwin, linux]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X github.com/austinellingwood/simcap-telemetry/internal/version.Version={{ .Version }}
+
+  - id: simcap-replay
+    main: ./cmd/replay
+    binary: simcap-replay
+    env:
+      - CGO_ENABLED=0
+    goos: [windows, darwin, linux]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X github.com/austinellingwood/simcap-telemetry/internal/version.Version={{ .Version }}
+
+# One archive per platform with all three binaries: the sim PC grabs the
+# windows zip (needs simcap-relay), the mac grabs the darwin tarball
+# (needs simcap-server), and simcap-replay rides along for testing.
+archives:
+  - id: bundle
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - README.md
+
+checksum:
+  name_template: "{{ .ProjectName }}_{{ .Version }}_checksums.txt"
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs"
+      - "^test"
+      - "^ci"
+
+release:
+  # Owner/repo set explicitly: the local git remote uses an SSH host
+  # alias (github.com-personal) that inference would trip over.
+  github:
+    owner: ellingwood
+    name: simcap-telemetry
+  draft: false
+  footer: |
+    **Which file do I want?**
+    - Windows sim PC: `simcap-telemetry_{{ .Version }}_windows_amd64.zip` (run `simcap-relay.exe`)
+    - Apple-silicon Mac server: `simcap-telemetry_{{ .Version }}_darwin_arm64.tar.gz` (run `simcap-server`)
