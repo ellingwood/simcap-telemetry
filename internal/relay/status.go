@@ -37,6 +37,8 @@ type statusSnapshot struct {
 	DecoderResyncs    int64     `json:"decoder_resyncs"`
 	LogTailPath       string    `json:"log_tail_path,omitempty"`
 	LogTailFileFound  bool      `json:"log_tail_file_found,omitempty"`
+	LogBytesRead      int64     `json:"log_bytes_read,omitempty"`
+	LogJSONFound      int64     `json:"log_json_found,omitempty"`
 	LogShotsCaptured  int64     `json:"log_shots_captured,omitempty"`
 	DupesDropped      int64     `json:"dupes_dropped,omitempty"`
 	LastUploadAt      time.Time `json:"last_upload_at"`
@@ -80,13 +82,14 @@ var statusTmpl = template.Must(template.New("status").Parse(`<!doctype html>
 </style>
 <h1>simcap-relay <span class="dim">{{.Version}}</span></h1>
 <table>
-<tr><td>Launch monitor</td><td class="{{if .LMConnected}}ok{{else}}bad{{end}}">{{if .LMConnected}}connected {{.LMAddr}} {{.DeviceID}}{{else}}not connected{{end}}</td></tr>
-<tr><td>GSPro</td><td class="{{if .GSProConnected}}ok{{else}}bad{{end}}">{{if .GSProConnected}}connected{{else}}not connected{{end}}</td></tr>
+<tr><td>LM connector (proxy)</td><td class="{{if .LMConnected}}ok{{else if .LogTailPath}}dim{{else}}bad{{end}}">{{if .LMConnected}}connected {{.LMAddr}} {{.DeviceID}}{{else}}not connected{{if .LogTailPath}} — normal for natively-connected LMs (Bushnell); those arrive via the log tail below{{end}}{{end}}</td></tr>
+<tr><td>GSPro (proxy)</td><td class="{{if .GSProConnected}}ok{{else if .LogTailPath}}dim{{else}}bad{{end}}">{{if .GSProConnected}}connected{{else}}not connected{{end}}</td></tr>
 <tr><td>Shots captured</td><td>{{.ShotsCaptured}}</td></tr>
 <tr><td>Last shot</td><td>{{if .LastShotAt.IsZero}}<span class="dim">—</span>{{else}}{{.LastShotAt.Format "15:04:05"}}{{end}}</td></tr>
 <tr><td>Last heartbeat</td><td>{{if .LastHeartbeatAt.IsZero}}<span class="dim">—</span>{{else}}{{.LastHeartbeatAt.Format "15:04:05"}}{{end}}</td></tr>
 <tr><td>Current club</td><td>{{if .LastPlayerClub}}{{.LastPlayerClub}} ({{.LastPlayerHanded}}){{else}}<span class="dim">—</span>{{end}}</td></tr>
-{{if .LogTailPath}}<tr><td>GSPro log tail</td><td class="{{if .LogTailFileFound}}ok{{else}}bad{{end}}">{{if .LogTailFileFound}}tailing{{else}}file not found{{end}} {{.LogTailPath}} · {{.LogShotsCaptured}} shots · {{.DupesDropped}} dupes dropped</td></tr>
+{{if .LogTailPath}}<tr><td>GSPro log tail</td><td class="{{if .LogTailFileFound}}ok{{else}}bad{{end}}">{{if .LogTailFileFound}}tailing{{else}}file not found{{end}} {{.LogTailPath}}</td></tr>
+<tr><td class="dim">Log tail activity</td><td class="dim">{{.LogBytesRead}} B read · {{.LogJSONFound}} JSON objects · {{.LogShotsCaptured}} shots · {{.DupesDropped}} dupes dropped</td></tr>
 {{end}}<tr><td>Spool pending</td><td class="{{if gt .SpoolPendingBytes 0}}bad{{else}}ok{{end}}">{{.SpoolPendingBytes}} bytes</td></tr>
 <tr><td>Uploads</td><td>{{if not .ShippingEnabled}}<span class="dim">disabled (capture only)</span>{{else if .LastUploadError}}<span class="bad">{{.LastUploadError}}</span>{{else if .LastUploadAt.IsZero}}<span class="dim">none yet</span>{{else}}<span class="ok">{{.EventsUploaded}} events, last {{.LastUploadAt.Format "15:04:05"}}</span>{{end}}</td></tr>
 <tr><td class="dim">Tap dropped / resyncs</td><td class="dim">{{.TapDroppedBytes}} B / {{.DecoderResyncs}}</td></tr>

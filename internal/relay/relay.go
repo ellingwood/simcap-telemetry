@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/austinellingwood/simcap-telemetry/internal/event"
@@ -33,6 +34,10 @@ type Relay struct {
 	// dedupe is non-nil only when two capture sources run at once (proxy +
 	// GSPro log tail), the one case where the same shot can arrive twice.
 	dedupe *deduper
+
+	// logUnmatched counts log JSON objects that matched no known shape,
+	// so only the first few get logged verbatim.
+	logUnmatched atomic.Int64
 
 	seqMu sync.Mutex
 	seq   uint64
@@ -220,11 +225,18 @@ func (r *Relay) emitSourced(source string, kind event.Kind, deviceID, connID str
 // emitShot spools a shot after cross-source dedupe and updates the shared
 // shot counters. Both capture sources funnel through here.
 func (r *Relay) emitShot(source, deviceID, connID string, data event.ShotData, raw json.RawMessage) {
+	var speed, carry float64
+	if data.Ball != nil {
+		speed, carry = float64(data.Ball.Speed), float64(data.Ball.CarryDistance)
+	}
 	if r.dedupe.isDuplicate(shotKey(data.Ball), time.Now()) {
+		r.log.Info("duplicate shot dropped", "source", source, "ball_speed", speed)
 		r.status.update(func(st *statusSnapshot) { st.DupesDropped++ })
 		return
 	}
 	r.emitSourced(source, event.KindShot, deviceID, connID, data, raw)
+	r.log.Info("shot captured", "source", source, "device", deviceID,
+		"shot_number", data.ShotNumber, "ball_speed", speed, "carry", carry)
 	r.status.update(func(st *statusSnapshot) {
 		st.ShotsCaptured++
 		st.LastShotAt = time.Now()
@@ -241,17 +253,24 @@ func (r *Relay) emitPlayerInfo(source, deviceID, connID string, data event.Playe
 		return
 	}
 	r.emitSourced(source, event.KindPlayerInfo, deviceID, connID, data, raw)
+	r.log.Info("player info captured", "source", source, "club", data.Club, "handed", data.Handed)
 	r.status.update(func(st *statusSnapshot) {
 		st.LastPlayerClub = data.Club
 		st.LastPlayerHanded = data.Handed
 	})
 }
 
+// unmatchedLogMax bounds how many unrecognized log JSON objects get
+// logged verbatim — enough to diagnose an unknown log format without
+// flooding when the log is full of unrelated JSON.
+const unmatchedLogMax = 5
+
 // handleLogJSON classifies a JSON object the log tailer found. Shots are
 // recognized leniently — BallData present is enough, whether or not the
 // logged shape carries Open Connect's ShotDataOptions — because native
 // Foresight/Bushnell log entries may not be verbatim Open Connect messages.
 func (r *Relay) handleLogJSON(raw []byte) {
+	r.status.update(func(st *statusSnapshot) { st.LogJSONFound++ })
 	if msg, err := gspro.ParseLMMessage(raw); err == nil && msg.BallData != nil && !msg.IsHeartbeat() {
 		dev := msg.DeviceID
 		if dev == "" {
@@ -268,10 +287,25 @@ func (r *Relay) handleLogJSON(raw []byte) {
 	if resp, err := gspro.ParseResponse(raw); err == nil && resp.Code == 201 && resp.Player != nil {
 		r.emitPlayerInfo(event.SourceGSProLog, "gspro-log", "",
 			event.PlayerInfoData{Handed: resp.Player.Handed, Club: resp.Player.Club}, raw)
+		return
+	}
+	// Unrecognized shape: log the first few verbatim so an unknown log
+	// format can be diagnosed straight from the relay console.
+	n := r.logUnmatched.Add(1)
+	if n <= unmatchedLogMax {
+		snippet := raw
+		if len(snippet) > 300 {
+			snippet = snippet[:300]
+		}
+		r.log.Info("log JSON matched no known shape (not a shot or player info)",
+			"n", n, "json", string(snippet))
+		if n == unmatchedLogMax {
+			r.log.Info("further unmatched log JSON suppressed; counts continue on the status page")
+		}
 	}
 }
 
-// watchLogTail mirrors the tailer's file-found state into the status page.
+// watchLogTail mirrors the tailer's observable state into the status page.
 func (r *Relay) watchLogTail(ctx context.Context, t *gclog.Tailer) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
@@ -280,8 +314,11 @@ func (r *Relay) watchLogTail(ctx context.Context, t *gclog.Tailer) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			found := t.FileFound()
-			r.status.update(func(st *statusSnapshot) { st.LogTailFileFound = found })
+			found, bytes := t.FileFound(), t.BytesRead()
+			r.status.update(func(st *statusSnapshot) {
+				st.LogTailFileFound = found
+				st.LogBytesRead = bytes
+			})
 		}
 	}
 }

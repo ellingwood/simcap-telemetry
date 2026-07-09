@@ -43,8 +43,9 @@ type Tailer struct {
 	offset int64
 	ex     extractor
 
-	// found is read by the status page from another goroutine.
-	found atomic.Bool
+	// found/bytesRead are read by the status page from another goroutine.
+	found     atomic.Bool
+	bytesRead atomic.Int64
 }
 
 func NewTailer(path string, onJSON func(raw []byte), log *slog.Logger) *Tailer {
@@ -53,6 +54,10 @@ func NewTailer(path string, onJSON func(raw []byte), log *slog.Logger) *Tailer {
 
 // FileFound reports whether the last poll saw the file on disk.
 func (t *Tailer) FileFound() bool { return t.found.Load() }
+
+// BytesRead reports how much appended log text has been consumed —
+// the "is the file even growing?" diagnostic when no shots capture.
+func (t *Tailer) BytesRead() int64 { return t.bytesRead.Load() }
 
 // Run polls until ctx is cancelled. The first time the file is seen it
 // starts at EOF — history predates the relay and GSPro wipes the log per
@@ -110,6 +115,7 @@ func (t *Tailer) poll(first *bool) {
 		n, err := f.Read(buf)
 		if n > 0 {
 			t.offset += int64(n)
+			t.bytesRead.Add(int64(n))
 			for _, obj := range t.ex.feed(buf[:n]) {
 				t.onJSON(obj)
 			}
