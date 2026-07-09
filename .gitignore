@@ -6,3 +6,5 @@
 /logs/
 .DS_Store
 dist/
+*.HEIC
+*.heic

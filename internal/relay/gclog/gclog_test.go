@@ -96,15 +96,88 @@ func TestExtractorGiantGarbageBounded(t *testing.T) {
 	}
 }
 
+// The exact shot lines from a real Bushnell Launch Pro ConnectDebug.txt
+// (photographed 2026-07-09). Bracketed prefix tokens ([1], [(null)])
+// must not confuse the array scanner.
+const realForesightLine = `2026-07-09 15:19:52,481 [1] INFO VGPconnect.ForesightForm [(null)] - [85.03722,7.877916,-0.9883529,1002.0,3649.258,3509.0,15.9367695,0.0]`
+
+func TestParseBallLineRealSamples(t *testing.T) {
+	b := parseBallLine([]byte(realForesightLine))
+	if b == nil {
+		t.Fatal("real ForesightForm line not recognized")
+	}
+	checks := map[string][2]float64{
+		"Speed":    {float64(b.Speed), 85.03722},
+		"VLA":      {float64(b.VLA), 7.877916},
+		"HLA":      {float64(b.HLA), -0.9883529},
+		"SideSpin": {float64(b.SideSpin), 1002.0},
+		"Total":    {float64(b.TotalSpin), 3649.258},
+		"BackSpin": {float64(b.BackSpin), 3509.0},
+		"SpinAxis": {float64(b.SpinAxis), 15.9367695},
+		"Carry":    {float64(b.CarryDistance), 0.0},
+	}
+	for name, v := range checks {
+		if v[0] != v[1] {
+			t.Errorf("%s = %v, want %v", name, v[0], v[1])
+		}
+	}
+
+	// Zero-spin chip (all spin fields 0) still counts as a shot.
+	if parseBallLine([]byte(`2026-07-09 12:57:38,329 [1] INFO VGPconnect.ForesightForm [(null)] - [58.4119,6.75477457,-7.2177,0.0,0.0,0.0,0.0,0.0]`)) == nil {
+		t.Error("zero-spin shot rejected")
+	}
+	// Big slice with heavy sidespin.
+	if b := parseBallLine([]byte(`2026-07-09 14:30:02,220 [1] INFO VGPconnect.ForesightForm [(null)] - [77.77542,16.2790565,19.4559669,2468.0,4224.004,3428.0,35.7521248,0.0]`)); b == nil || float64(b.TotalSpin) != 4224.004 {
+		t.Errorf("high-sidespin shot mangled: %+v", b)
+	}
+}
+
+func TestParseBallLineRejectsProse(t *testing.T) {
+	for _, line := range []string{
+		`2026-07-09 15:19:52,480 [1] INFO VGPconnect.ForesightForm [(null)] - Sending Shot`,
+		`2026-07-09 15:19:52,481 [1] INFO VGPconnect.ForesightForm [(null)] - Logging ball data IMMEDIATELY before sending to GSPro`,
+		`[1] [2] [3]`,                       // short numeric groups
+		`[1,2,3,4,5,6,7]`,                   // 7 floats but speed=1 fails sanity
+		`ports [8710, 9210, 9211, 921, 9231, 9241, 9251]`, // plausible count, insane "VLA"
+		`plain prose without brackets`,
+	} {
+		if parseBallLine([]byte(line)) != nil {
+			t.Errorf("false positive on %q", line)
+		}
+	}
+}
+
+func TestLineScannerTornAndCRLF(t *testing.T) {
+	var ls lineScanner
+	half := len(realForesightLine) / 2
+	var events []Event
+	for _, chunk := range []string{
+		realForesightLine[:half],
+		realForesightLine[half:] + "\r\n",
+		"2026-07-09 15:19:53,000 [1] INFO noise - Sending Shot\r\n",
+	} {
+		events = append(events, ls.feed([]byte(chunk))...)
+	}
+	if len(events) != 1 || events[0].Ball == nil {
+		t.Fatalf("expected 1 ball event, got %d", len(events))
+	}
+	if float64(events[0].Ball.Speed) != 85.03722 {
+		t.Fatalf("speed = %v", events[0].Ball.Speed)
+	}
+	if string(events[0].Raw) != realForesightLine {
+		t.Fatalf("raw line not preserved: %q", events[0].Raw)
+	}
+}
+
 func TestTailerLifecycle(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "gspro.log")
 
 	var mu sync.Mutex
 	var got []string
-	tl := NewTailer(path, func(raw []byte) {
+	tl := NewTailer(path, func(ev Event) {
 		mu.Lock()
-		got = append(got, string(raw))
+		got = append(got, string(ev.JSON)+string(ev.Raw))
 		mu.Unlock()
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	go tl.Run(t.Context())

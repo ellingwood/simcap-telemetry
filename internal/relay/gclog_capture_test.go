@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -100,6 +101,42 @@ func TestLogCapture(t *testing.T) {
 	}
 	if float64(d.Ball.Speed) != 148.3 || d.ShotNumber != 7 {
 		t.Fatalf("ball data mangled: %+v", d)
+	}
+}
+
+// TestLogCaptureForesight proves the real-world Bushnell format works
+// end-to-end: GSPro Connect's ForesightForm ball-data lines (verbatim
+// from a photographed ConnectDebug.txt) become shot events.
+func TestLogCaptureForesight(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "ConnectDebug.txt")
+	appendLog(t, logPath, "2026-07-09 12:00:00,000 [1] INFO VGPconnect.ForesightForm [(null)] - boot\r\n")
+	_, spoolDir := startRelayWithLog(t, "127.0.0.1:1", logPath)
+	time.Sleep(1200 * time.Millisecond) // tailer must latch onto the file first
+
+	appendLog(t, logPath,
+		"2026-07-09 15:19:52,480 [1] INFO VGPconnect.ForesightForm [(null)] - Sending Shot\r\n"+
+			"2026-07-09 15:19:52,481 [1] INFO VGPconnect.ForesightForm [(null)] - Logging ball data IMMEDIATELY before sending to GSPro\r\n"+
+			"2026-07-09 15:19:52,481 [1] INFO VGPconnect.ForesightForm [(null)] - [85.03722,7.877916,-0.9883529,1002.0,3649.258,3509.0,15.9367695,0.0]\r\n")
+
+	eventually(t, "foresight shot captured", func() bool {
+		return len(spoolEvents(t, spoolDir, event.KindShot)) == 1
+	})
+	shots := spoolEvents(t, spoolDir, event.KindShot)
+	if shots[0].Source != event.SourceGSProLog {
+		t.Fatalf("source = %q", shots[0].Source)
+	}
+	var d event.ShotData
+	if err := json.Unmarshal(shots[0].Data, &d); err != nil || d.Ball == nil {
+		t.Fatalf("shot data: %v %+v", err, d)
+	}
+	if float64(d.Ball.Speed) != 85.03722 || float64(d.Ball.VLA) != 7.877916 ||
+		float64(d.Ball.HLA) != -0.9883529 || float64(d.Ball.TotalSpin) != 3649.258 {
+		t.Fatalf("ball data mangled: %+v", d.Ball)
+	}
+	// The envelope must round-trip the log line verbatim (as a JSON string).
+	var rawLine string
+	if err := json.Unmarshal(shots[0].Raw, &rawLine); err != nil || !strings.Contains(rawLine, "[85.03722,") {
+		t.Fatalf("raw log line not preserved: %v %q", err, rawLine)
 	}
 }
 

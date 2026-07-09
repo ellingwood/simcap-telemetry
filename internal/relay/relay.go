@@ -113,7 +113,7 @@ func (r *Relay) Run(ctx context.Context) error {
 	go r.heartbeatMonitor(ctx)
 
 	if r.cfg.GSProLog != "" {
-		tailer := gclog.NewTailer(r.cfg.GSProLog, r.handleLogJSON, r.log)
+		tailer := gclog.NewTailer(r.cfg.GSProLog, r.handleLogEvent, r.log)
 		go tailer.Run(ctx)
 		go r.watchLogTail(ctx, tailer)
 		r.log.Info("gspro log capture enabled", "path", r.cfg.GSProLog)
@@ -265,12 +265,22 @@ func (r *Relay) emitPlayerInfo(source, deviceID, connID string, data event.Playe
 // flooding when the log is full of unrelated JSON.
 const unmatchedLogMax = 5
 
-// handleLogJSON classifies a JSON object the log tailer found. Shots are
-// recognized leniently — BallData present is enough, whether or not the
-// logged shape carries Open Connect's ShotDataOptions — because native
-// Foresight/Bushnell log entries may not be verbatim Open Connect messages.
-func (r *Relay) handleLogJSON(raw []byte) {
+// handleLogEvent classifies what the log tailer found: a Foresight
+// ball-data line (the Bushnell Launch Pro path) or an embedded JSON
+// object. JSON shots are recognized leniently — BallData present is
+// enough, whether or not the logged shape carries Open Connect's
+// ShotDataOptions.
+func (r *Relay) handleLogEvent(ev gclog.Event) {
 	r.status.update(func(st *statusSnapshot) { st.LogJSONFound++ })
+	if ev.Ball != nil {
+		// The source log line isn't JSON; wrap it as a JSON string so it
+		// still travels verbatim in the envelope's raw slot.
+		rawLine, _ := json.Marshal(string(ev.Raw))
+		r.emitShot(event.SourceGSProLog, "gspro-log", "",
+			event.ShotData{Ball: ev.Ball}, rawLine)
+		return
+	}
+	raw := ev.JSON
 	if msg, err := gspro.ParseLMMessage(raw); err == nil && msg.BallData != nil && !msg.IsHeartbeat() {
 		dev := msg.DeviceID
 		if dev == "" {

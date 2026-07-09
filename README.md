@@ -94,13 +94,16 @@ What to know about this path:
   carry per-shot ball data, the fallback candidate is GSPro's main log,
   `%USERPROFILE%\AppData\LocalLow\GSPro\GSPro\output_log.txt` (wiped every
   restart — also handled).
-- **Format caveat (honest):** the extractor scans log text for embedded
-  JSON containing ball data (single-line or pretty-printed, any prose
-  around it), which is the most format-tolerant guess possible — but the
-  exact log shape for native Foresight connections is unverified until
-  Bushnell sim day. First session: hit shots, check the status page's
-  "GSPro log tail" row, and if nothing captures, copy the log into
-  `testdata/captures/` so the extractor can be adapted to the real format.
+- **Format (verified against a real BLP log, 2026-07-09):** GSPro
+  Connect's `ForesightForm` logs each shot as a bracketed float array —
+  `[BallSpeed, VLA, HLA, SideSpin, TotalSpin, BackSpin, SpinAxis, Carry]`
+  — which the extractor parses directly (the spin triple self-validates:
+  `Total² = Back² + Side²`, `SpinAxis = atan2(Side, Back)`). Embedded
+  Open Connect JSON is also recognized, so logs from proxy-connected LMs
+  capture too. Carry has been 0.0 in every sample, and no club data or
+  201-style player info appears in the log — round-builder putter hints
+  don't exist on Bushnell sessions, so expect to adjust hole boundaries
+  by time gaps alone.
 
 ## Build
 
@@ -244,11 +247,10 @@ Dependencies: `modernc.org/sqlite` (pure Go, no CGO), `oklog/ulid`,
 
 - Dashboard and curation endpoints are unauthenticated — LAN-only by
   assumption; don't port-forward the server.
-- The GSPro log-tail extractor (Bushnell path) is verified against
-  synthetic logs only; the real GSPro Connect log shape for native
-  Foresight connections is confirmed on Bushnell sim day (see checklist).
-- Log-tail shots carry ball data as logged; whether the BLP's club data
-  and player context make it into the log is unknown until then.
+- Log-tail (Bushnell) shots carry ball data only: the ConnectDebug.txt
+  format has no club data, no carry distance, and no 201-style player
+  info, so club assignment is manual curation and round-builder hole
+  splits rely on time gaps alone for those sessions.
 - No log rotation on the relay's optional log file.
 - Round export to simhandicap-v2 is designed for but not yet built
   (needs the differential math from `src/lib/handicap.ts` and a Supabase

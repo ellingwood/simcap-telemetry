@@ -3,14 +3,16 @@
 // This is the capture path for launch monitors GSPro connects to natively
 // (Bushnell Launch Pro, Foresight devices): their traffic never crosses
 // the Open Connect port, so the relay's proxy can't see it. GSPro Connect
-// renders every shot's ball data regardless of how the LM is attached, and
-// its log files record that traffic; tailing them is purely passive — it
-// cannot affect gameplay by construction.
+// records every shot in its debug log (ConnectDebug.txt); tailing it is
+// purely passive — it cannot affect gameplay by construction.
 //
-// The extractor is deliberately format-agnostic: it scans appended log
-// text for embedded JSON objects (single-line or pretty-printed) and lets
-// the caller decide which ones are shots. Exact log shapes for native
-// Foresight connections are verified on sim day against a captured sample.
+// Two extraction passes run over the appended text:
+//
+//  1. Embedded JSON objects (single-line or pretty-printed), classified
+//     by the caller — covers Open Connect traffic mirrored into logs.
+//  2. Foresight ball-data lines: VGPconnect.ForesightForm logs each shot
+//     as a bare bracketed float array. Verified against a real Bushnell
+//     Launch Pro ConnectDebug.txt (2026-07-09).
 package gclog
 
 import (
@@ -20,8 +22,11 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"strconv"
 	"sync/atomic"
 	"time"
+
+	"github.com/austinellingwood/simcap-telemetry/internal/gspro"
 )
 
 const (
@@ -29,27 +34,39 @@ const (
 	// maxObjectSize bounds brace matching: an opening brace that hasn't
 	// closed within this many bytes is treated as log noise, not JSON.
 	maxObjectSize = 128 << 10
-	readChunk     = 64 << 10
+	// maxLine bounds line reassembly for the ball-array pass.
+	maxLine   = 64 << 10
+	readChunk = 64 << 10
 )
+
+// Event is one thing the tailer found in the log: either an embedded
+// JSON object (JSON set) or a Foresight ball-data line (Ball set, Raw
+// holding the source log line verbatim).
+type Event struct {
+	JSON []byte
+	Ball *gspro.BallData
+	Raw  []byte
+}
 
 // Tailer follows a log file and hands every complete embedded JSON object
 // to the callback. It survives the file not existing yet, being truncated,
 // or being replaced (GSPro wipes its log on every restart).
 type Tailer struct {
-	path   string
-	onJSON func(raw []byte)
-	log    *slog.Logger
+	path    string
+	onEvent func(Event)
+	log     *slog.Logger
 
 	offset int64
 	ex     extractor
+	lines  lineScanner
 
 	// found/bytesRead are read by the status page from another goroutine.
 	found     atomic.Bool
 	bytesRead atomic.Int64
 }
 
-func NewTailer(path string, onJSON func(raw []byte), log *slog.Logger) *Tailer {
-	return &Tailer{path: path, onJSON: onJSON, log: log}
+func NewTailer(path string, onEvent func(Event), log *slog.Logger) *Tailer {
+	return &Tailer{path: path, onEvent: onEvent, log: log}
 }
 
 // FileFound reports whether the last poll saw the file on disk.
@@ -98,6 +115,7 @@ func (t *Tailer) poll(first *bool) {
 		t.log.Info("gspro log truncated (GSPro restart?), following new file", "path", t.path)
 		t.offset = 0
 		t.ex.reset()
+		t.lines.reset()
 	}
 	if size == t.offset {
 		return
@@ -117,7 +135,10 @@ func (t *Tailer) poll(first *bool) {
 			t.offset += int64(n)
 			t.bytesRead.Add(int64(n))
 			for _, obj := range t.ex.feed(buf[:n]) {
-				t.onJSON(obj)
+				t.onEvent(Event{JSON: obj})
+			}
+			for _, sh := range t.lines.feed(buf[:n]) {
+				t.onEvent(sh)
 			}
 		}
 		if err != nil {
@@ -168,6 +189,100 @@ func (e *extractor) feed(data []byte) [][]byte {
 			e.pending = e.pending[start+1:]
 		}
 	}
+}
+
+// lineScanner reassembles complete lines from the byte stream and yields
+// an Event for each Foresight ball-data line.
+type lineScanner struct {
+	pending []byte
+}
+
+func (l *lineScanner) reset() { l.pending = nil }
+
+func (l *lineScanner) feed(data []byte) []Event {
+	l.pending = append(l.pending, data...)
+	var out []Event
+	for {
+		i := bytes.IndexByte(l.pending, '\n')
+		if i < 0 {
+			if len(l.pending) > maxLine {
+				l.pending = l.pending[:0]
+			}
+			return out
+		}
+		line := bytes.TrimRight(l.pending[:i], "\r")
+		if ball := parseBallLine(line); ball != nil {
+			raw := make([]byte, len(line))
+			copy(raw, line)
+			out = append(out, Event{Ball: ball, Raw: raw})
+		}
+		l.pending = l.pending[i+1:]
+	}
+}
+
+// parseBallLine recognizes GSPro Connect's ForesightForm shot line — a
+// bracketed array of floats amid log prose:
+//
+//	... INFO VGPconnect.ForesightForm [(null)] - [85.03,7.87,-0.98,1002.0,3649.2,3509.0,15.93,0.0]
+//
+// Field order, verified against a real Bushnell Launch Pro log:
+//
+//	[BallSpeed, VLA, HLA, SideSpin, TotalSpin, BackSpin, SpinAxis, Carry]
+//
+// The spin triple proves it: TotalSpin² = BackSpin² + SideSpin² and
+// SpinAxis = atan2(SideSpin, BackSpin) hold exactly on every sampled
+// shot; the VLA slot is non-negative on every sample while the HLA slot
+// swings both ways. Carry has been 0.0 on all samples (not provided).
+func parseBallLine(line []byte) *gspro.BallData {
+	rest := line
+	for {
+		open := bytes.IndexByte(rest, '[')
+		if open < 0 {
+			return nil
+		}
+		rest = rest[open+1:]
+		end := bytes.IndexByte(rest, ']')
+		if end < 0 {
+			return nil
+		}
+		if b := parseBallArray(rest[:end]); b != nil {
+			return b
+		}
+		rest = rest[end+1:] // "[1]", "[(null)]", timestamps: keep scanning
+	}
+}
+
+func parseBallArray(inner []byte) *gspro.BallData {
+	parts := bytes.Split(inner, []byte(","))
+	if len(parts) < 7 {
+		return nil
+	}
+	v := make([]float64, len(parts))
+	for i, p := range parts {
+		f, err := strconv.ParseFloat(string(bytes.TrimSpace(p)), 64)
+		if err != nil {
+			return nil
+		}
+		v[i] = f
+	}
+	// Sanity gates: reject numeric arrays that can't be a golf shot.
+	speed, vla, hla := v[0], v[1], v[2]
+	if speed < 5 || speed > 250 || vla < -10 || vla > 90 || hla < -90 || hla > 90 {
+		return nil
+	}
+	b := &gspro.BallData{
+		Speed:     gspro.Flex(speed),
+		VLA:       gspro.Flex(vla),
+		HLA:       gspro.Flex(hla),
+		SideSpin:  gspro.Flex(v[3]),
+		TotalSpin: gspro.Flex(v[4]),
+		BackSpin:  gspro.Flex(v[5]),
+		SpinAxis:  gspro.Flex(v[6]),
+	}
+	if len(v) >= 8 {
+		b.CarryDistance = gspro.Flex(v[7])
+	}
+	return b
 }
 
 // matchBraces returns the length of the balanced-brace span starting at
