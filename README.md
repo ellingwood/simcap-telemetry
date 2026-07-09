@@ -86,12 +86,14 @@ What to know about this path:
   relay fingerprints each shot's ball data and drops the second sighting
   (an Open Connect shot also appears in the GSPro Connect log). The status
   page counts `dupes dropped` so you can see it working.
-- **Log discovery (one-time, on the sim PC):** GSPro's main log is
+- **Which file to tail:** GSPro Connect's live debug log is
+  **`ConnectDebug.txt`** — point `gspro_log` at that. The dated siblings
+  (`ConnectDebug.txt.<date>`) next to it are rotated archives; don't point
+  at those. Rotation just truncates/replaces the live file, which the
+  tailer follows automatically. If `ConnectDebug.txt` turns out not to
+  carry per-shot ball data, the fallback candidate is GSPro's main log,
   `%USERPROFILE%\AppData\LocalLow\GSPro\GSPro\output_log.txt` (wiped every
-  restart — the tailer handles truncation). GSPro Connect's own log lives
-  under `AppData` too but its exact location isn't documented; find it by
-  sorting `AppData` folders by modified time while hitting shots. Tail
-  whichever file shows per-shot ball data.
+  restart — also handled).
 - **Format caveat (honest):** the extractor scans log text for embedded
   JSON containing ball data (single-line or pretty-printed, any prose
   around it), which is the most format-tolerant guess possible — but the
@@ -128,7 +130,8 @@ gspro_addr  = "127.0.0.1:921"    # real GSPro Connect
 server_url  = "http://<mac-ip>:8710"
 api_key     = "<key printed by the server>"
 # Bushnell Launch Pro / native connections (see "Launch monitors"):
-gspro_log   = 'C:\Users\<you>\AppData\LocalLow\GSPro\GSPro\output_log.txt'
+# the LIVE GSPro Connect log — not the dated ConnectDebug.txt.<date> archives
+gspro_log   = 'C:\<GSPro Connect folder>\ConnectDebug.txt'
 ```
 
 Then point the launch-monitor software (Uneekor connector) at
@@ -200,12 +203,11 @@ docker compose up --build       # full pipeline: lm -> relay -> fake gspro, rela
 **Bushnell Launch Pro (log-tail path):**
 
 1. Connect the BLP in GSPro Connect as usual (USB preferred) and hit 3 shots — confirm gameplay first, the relay isn't in this path at all.
-2. Find the log: while hitting shots, watch `%USERPROFILE%\AppData\LocalLow\GSPro\GSPro\output_log.txt` and any GSPro Connect log under `AppData` (sort by modified time). Pick the file that grows with per-shot ball data.
-3. Set `gspro_log` to that path, restart the relay; status page shows "GSPro log tail: tailing".
-4. Hit 5 shots → they appear in the dashboard; numbers match GSPro's display. If nothing captures, the log format needs adapting: copy the log into `testdata/captures/` (this is the expected first-day outcome to plan for).
-5. Note what the log records for club changes (does the BLP produce 201-style player info?) — round-builder heuristics depend on it.
-6. Restart GSPro mid-session → the tailer notices the truncated log and keeps capturing.
-7. If the Uneekor also gets used that day: hit shots on it while `gspro_log` is on and confirm the status page's `dupes dropped` climbs instead of the dashboard double-counting.
+2. Set `gspro_log` to the live `ConnectDebug.txt` (not a dated archive), restart the relay; status page shows "GSPro log tail: tailing".
+3. Hit 5 shots → they appear in the dashboard; numbers match GSPro's display. If nothing captures, the log format needs adapting: copy `ConnectDebug.txt` into `testdata/captures/` (this is the expected first-day outcome to plan for).
+4. Note what the log records for club changes (does the BLP produce 201-style player info?) — round-builder heuristics depend on it.
+5. Restart GSPro mid-session → the tailer notices the truncated/replaced log and keeps capturing.
+6. If the Uneekor also gets used that day: hit shots on it while `gspro_log` is on and confirm the status page's `dupes dropped` climbs instead of the dashboard double-counting.
 
 ## Repo layout
 
